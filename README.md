@@ -220,16 +220,29 @@ it consumes strictly and discards the handle, so there is no retry path.
 
 **Crypto choices**
 
-AES-256-CBC + HMAC-SHA256 (encrypt-then-MAC), with a fresh random 128-bit IV per
-token and a single long-lived key reused across tokens. This is deliberate: CBC
-is tolerant of an IV collision (it only leaks equality of a plaintext prefix),
-which makes it a good fit for a stateless, random-IV-per-token design.
+The constraints: what the JDK provides, with no external cryptographic provider;
+a fresh random nonce per token; no server-side state; and a single long-lived key,
+since rotation is a non-goal.
 
-AES-GCM is **not** a drop-in upgrade here. Its security fails *catastrophically*
-on a single nonce reuse under the same key, and with random nonces NIST caps GCM
-at roughly 2^32 encryptions per key before the collision risk becomes
-unacceptable. Safe GCM use would require a durably-managed, never-repeating
-counter nonce — a materially different design.
+AES-256-CBC + HMAC-SHA256 (encrypt-then-MAC), with a fresh random 128-bit IV per
+token. This is a choice about failure modes, not a claim that GCM is insecure:
+with unique nonces, and within its per-key budget, GCM is sound. A random 128-bit
+CBC IV has no per-key budget to keep, and if it ever repeats the leak is the
+equality of a plaintext prefix, with the HMAC unaffected. The design relies on
+that IV being unpredictable (a predictable IV exposes the first plaintext block to
+a chosen-plaintext attacker), which is why it is drawn from the `SecureRandom`
+handed to the ops.
+
+The AEADs the JDK provides, AES-GCM and ChaCha20-Poly1305, are **not** drop-in
+upgrades here. Their security fails *catastrophically* on a single nonce reuse
+under the same key, and with random nonces NIST caps GCM at roughly 2^32
+encryptions per key (SP 800-38D): a budget that would have to be counted, and met
+with key rotation, which this library does not provide. Safe use would need either
+that budget and rotation, or a durably-managed, never-repeating counter nonce: both
+materially different designs. The modes that would lift the constraint are not in
+the JDK: AES-GCM-SIV (RFC 8452) tolerates nonce reuse, XChaCha20 makes a random
+nonce collision moot with 192 bits, and both take a provider such as Bouncy Castle
+or Tink.
 
 ## Failure handling
 
