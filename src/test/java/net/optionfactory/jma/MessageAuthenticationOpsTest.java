@@ -165,6 +165,33 @@ public class MessageAuthenticationOpsTest {
     }
 
     @Test
+    public void tokenMintedBeforeTheEpochExpiresWithItsValidity() {
+        final var skewed = MessageAuthenticationOps.create(
+                new InMemoryConsumedTokenStore(() -> -10L),
+                AES, HMAC, new SecureRandom(), () -> -10L, KeyEncoding.BASE_64);
+        final var token = skewed.authenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
+        Assertions.assertThrows(TokenExpired.class, () -> maops.verifyAndDecode(token, 1));
+    }
+
+    @Test
+    public void encryptedTokenMintedBeforeTheEpochExpiresWithItsValidity() {
+        final var skewed = MessageAuthenticationOps.create(
+                new InMemoryConsumedTokenStore(() -> -10L),
+                AES, HMAC, new SecureRandom(), () -> -10L, KeyEncoding.BASE_64);
+        final var token = skewed.encryptThenAuthenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
+        Assertions.assertThrows(TokenExpired.class, () -> maops.authenticateThenDecrypt(token, 1));
+    }
+
+    @Test
+    public void windowAtTheEndOfTimeSaturatesInsteadOfWrapping() {
+        final var end = MessageAuthenticationOps.create(
+                new InMemoryConsumedTokenStore(() -> Long.MAX_VALUE - 1),
+                AES, HMAC, new SecureRandom(), () -> Long.MAX_VALUE - 1, KeyEncoding.BASE_64);
+        final var token = end.authenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
+        Assertions.assertArrayEquals("hello".getBytes(StandardCharsets.UTF_8), maops.verifyAndDecode(token, 0).value());
+    }
+
+    @Test
     public void wrongNumberOfPartsThrowsTokenMalformed() {
         Assertions.assertThrows(TokenMalformed.class, () -> maops.verifyAndDecode("a.b.c", 1));
     }

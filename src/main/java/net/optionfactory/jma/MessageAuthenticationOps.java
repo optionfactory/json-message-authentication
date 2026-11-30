@@ -109,10 +109,10 @@ public class MessageAuthenticationOps {
 
     private record Window(long createdAt, long ttlMillis) {
 
-        /// Token-intrinsic expiry, saturating on overflow so a crafted
-        /// near-`Long.MAX_VALUE` window cannot wrap into the past.
+        /// Token-intrinsic expiry, saturating on overflow so a window cannot wrap
+        /// into the past, whichever side of the epoch it was minted on.
         long expiresAt() {
-            return Long.MAX_VALUE - createdAt < ttlMillis ? Long.MAX_VALUE : createdAt + ttlMillis;
+            return createdAt > Long.MAX_VALUE - ttlMillis ? Long.MAX_VALUE : createdAt + ttlMillis;
         }
     }
 
