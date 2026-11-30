@@ -3,10 +3,13 @@ package net.optionfactory.jma;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.crypto.spec.SecretKeySpec;
 import net.optionfactory.jma.MessageAuthenticationOps.KeyEncoding;
+import net.optionfactory.jma.stores.ConsumedTokenStore;
 import net.optionfactory.jma.stores.InMemoryConsumedTokenStore;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +20,7 @@ public class MessageAuthenticationOpsTest {
 
     private static final String AES = "hCVxn9jkw5WKeS2tjlO5bMmD4eHwm+P8daHUHesimnA=";
     private static final String HMAC = "CRejIvb47whaMpIBNVAxym8Mbe33mbX0UbXaUJ2pKEaKiF8uRTlO5QzQTAPEhMKzZzuuGhJEaWcYGjti6Y4YZA==";
+    private static final String B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
     private AtomicLong now;
     private MessageAuthenticationOps maops;
@@ -200,6 +204,97 @@ public class MessageAuthenticationOpsTest {
     }
 
     @Test
+    public void authenticatedReplayWithRespelledHmacIsRejected() {
+        final var token = maops.authenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
+        maops.verifyAndDecode(token, 1);
+        Assertions.assertThrows(TokenAlreadyUsed.class, () -> maops.verifyAndDecode(token, 1));
+        for (final var spelling : hmacSpellings(token)) {
+            if (spelling.equals(token)) {
+                continue;
+            }
+            Assertions.assertThrows(TokenMalformed.class, () -> maops.verifyAndDecode(spelling, 1), spelling);
+        }
+    }
+
+    @Test
+    public void encryptedReplayWithRespelledHmacIsRejected() {
+        final var token = maops.encryptThenAuthenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
+        maops.authenticateThenDecrypt(token, 1);
+        Assertions.assertThrows(TokenAlreadyUsed.class, () -> maops.authenticateThenDecrypt(token, 1));
+        for (final var spelling : hmacSpellings(token)) {
+            if (spelling.equals(token)) {
+                continue;
+            }
+            Assertions.assertThrows(TokenMalformed.class, () -> maops.authenticateThenDecrypt(spelling, 1), spelling);
+        }
+    }
+
+    @Test
+    public void authenticatedPaddedHmacEncodingThrowsTokenMalformed() {
+        final var token = maops.authenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
+        Assertions.assertThrows(TokenMalformed.class, () -> maops.verifyAndDecode(padded(token, 3), 0));
+    }
+
+    @Test
+    public void authenticatedPaddedPayloadEncodingThrowsTokenMalformed() {
+        final var token = maops.authenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
+        Assertions.assertThrows(TokenMalformed.class, () -> maops.verifyAndDecode(padded(token, 2), 0));
+    }
+
+    @Test
+    public void authenticatedDanglingBitHmacEncodingThrowsTokenMalformed() {
+        final var token = maops.authenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
+        Assertions.assertThrows(TokenMalformed.class, () -> maops.verifyAndDecode(danglingBitFlipped(token, 3), 0));
+    }
+
+    @Test
+    public void authenticatedTrailingSeparatorThrowsTokenMalformed() {
+        final var token = maops.authenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
+        Assertions.assertThrows(TokenMalformed.class, () -> maops.verifyAndDecode(token + ".", 0));
+    }
+
+    @Test
+    public void encryptedPaddedHmacEncodingThrowsTokenMalformed() {
+        final var token = maops.encryptThenAuthenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
+        Assertions.assertThrows(TokenMalformed.class, () -> maops.authenticateThenDecrypt(padded(token, 3), 0));
+    }
+
+    @Test
+    public void encryptedPaddedIvEncodingThrowsTokenMalformed() {
+        final var token = maops.encryptThenAuthenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
+        Assertions.assertThrows(TokenMalformed.class, () -> maops.authenticateThenDecrypt(padded(token, 0), 0));
+    }
+
+    @Test
+    public void encryptedPaddedCipherTextEncodingThrowsTokenMalformed() {
+        final var token = maops.encryptThenAuthenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
+        Assertions.assertThrows(TokenMalformed.class, () -> maops.authenticateThenDecrypt(padded(token, 2), 0));
+    }
+
+    @Test
+    public void encryptedDanglingBitHmacEncodingThrowsTokenMalformed() {
+        final var token = maops.encryptThenAuthenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
+        Assertions.assertThrows(TokenMalformed.class, () -> maops.authenticateThenDecrypt(danglingBitFlipped(token, 3), 0));
+    }
+
+    @Test
+    public void encryptedTrailingSeparatorThrowsTokenMalformed() {
+        final var token = maops.encryptThenAuthenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
+        Assertions.assertThrows(TokenMalformed.class, () -> maops.authenticateThenDecrypt(token + ".", 0));
+    }
+
+    @Test
+    public void consumedTokenStoreIsKeyedByTheCanonicalHmac() {
+        final var store = new RecordingStore();
+        final var ops = MessageAuthenticationOps.create(store, AES, HMAC, new SecureRandom(), now::get, KeyEncoding.BASE_64);
+        final var authenticated = ops.authenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
+        final var encrypted = ops.encryptThenAuthenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
+        ops.verifyAndDecode(authenticated, 1);
+        ops.authenticateThenDecrypt(encrypted, 1);
+        Assertions.assertEquals(List.of(authenticated.split("\\.")[3], encrypted.split("\\.")[3]), store.consumed);
+    }
+
+    @Test
     public void nullValidityIsRejectedAsIllegalArgument() {
         Assertions.assertThrows(IllegalArgumentException.class, () -> maops.authenticate("hello".getBytes(StandardCharsets.UTF_8), null));
     }
@@ -284,5 +379,57 @@ public class MessageAuthenticationOpsTest {
         p.setCharAt(0, c == 'A' ? 'B' : 'A');
         parts[part] = p.toString();
         return String.join(".", parts);
+    }
+
+    /// Same bytes, different string: the JDK decoder accepts optional padding.
+    private static String padded(String token, int part) {
+        final var parts = token.split("\\.");
+        parts[part] = parts[part] + (parts[part].length() % 4 == 2 ? "==" : "=");
+        return String.join(".", parts);
+    }
+
+    /// Same bytes, different string: the JDK decoder ignores the bits left over
+    /// in the last character.
+    private static String danglingBitFlipped(String token, int part) {
+        final var parts = token.split("\\.");
+        final var last = B64URL.indexOf(parts[part].charAt(parts[part].length() - 1));
+        parts[part] = parts[part].substring(0, parts[part].length() - 1) + B64URL.charAt(last ^ 1);
+        return String.join(".", parts);
+    }
+
+    /// The 43-char hmac has two trailing bits and takes optional padding: eight
+    /// strings for the same 32 bytes, the canonical spelling included.
+    private static List<String> hmacSpellings(String token) {
+        final var parts = token.split("\\.");
+        final var body = parts[3].substring(0, parts[3].length() - 1);
+        final var last = B64URL.indexOf(parts[3].charAt(parts[3].length() - 1));
+        final var spellings = new ArrayList<String>();
+        for (final var padding : new String[]{"", "="}) {
+            for (int trailing = 0; trailing < 4; trailing++) {
+                spellings.add(String.join(".", parts[0], parts[1], parts[2], body + B64URL.charAt((last & ~3) | trailing) + padding));
+            }
+        }
+        return spellings;
+    }
+
+    private static class RecordingStore implements ConsumedTokenStore {
+
+        final List<String> consumed = new ArrayList<>();
+
+        @Override
+        public boolean consume(String messageId, long expiresAt) {
+            consumed.add(messageId);
+            return true;
+        }
+
+        @Override
+        public boolean recycle(String messageId, int attempts) {
+            return true;
+        }
+
+        @Override
+        public boolean refund(String messageId) {
+            return true;
+        }
     }
 }

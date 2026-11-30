@@ -4,9 +4,11 @@ package net.optionfactory.jma.stores;
 /// is consumed when first decoded and may be recycled to permit one more decode,
 /// up to an `attempts` budget, or refunded to cancel a consume as if it never
 /// happened (for upstream failures that prevented the token-guarded action from
-/// running at all). Implementations must be thread-safe and make
-/// consume/recycle/refund atomic per token id (consume must be exactly-once per
-/// slot).
+/// running at all). The id is handed over by MessageAuthenticationOps: the
+/// canonical url-safe base64 spelling of the token's HMAC, so a token can never
+/// reach a store under more than one id. Implementations must be thread-safe
+/// and make consume/recycle/refund atomic per token id (consume must be
+/// exactly-once per slot).
 public interface ConsumedTokenStore {
 
     /// Blocks `messageId` as consumed.

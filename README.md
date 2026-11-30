@@ -23,7 +23,10 @@ a one-byte mode tag, then the parts in the order they appear on the wire. The
 tag domain-separates the two modes, so a token minted in one mode can never
 authenticate in the other. Because the validity is embedded in the token and
 covered by the HMAC, it is committed at issuance: verifiers derive the expiry
-from the token itself and cannot reinterpret or extend it. Two modes:
+from the token itself and cannot reinterpret or extend it. Every part must be in
+canonical url-safe base64 (no padding, zero trailing bits): the same bytes have
+exactly one spelling, and the consumed-token denylist is keyed on the HMAC
+itself, never on the string as received. Two modes:
 
 - **`AUTHENTICATED`** — integrity only. The payload is embedded in clear text.
 - **`AUTHENTICATED_ENCRYPTED`** — the payload is AES-256-CBC encrypted and the
@@ -171,12 +174,16 @@ it consumes strictly and discards the handle, so there is no retry path.
 
 **What this protects against**
 
-- **Tampering** — any change to a token's parts invalidates the HMAC
+- **Tampering**: any change to a token's parts invalidates the HMAC
   (compared with `MessageDigest.isEqual`, constant-time).
-- **Replay** — when `attempts >= 1`, a decoded token is blocked from reuse.
+- **Replay**: when `attempts >= 1`, a decoded token is blocked from reuse.
   The denylist entry lives until the token's own (issuance-committed) expiry,
   so a consumed token cannot outlive its denylist record.
-- **Disclosure of the payload** — in `AUTHENTICATED_ENCRYPTED` mode only.
+- **Respelling**: the JDK base64 decoder accepts optional padding and ignores
+  trailing bits, so the same bytes could be spelled as several strings. Every
+  part must be canonical, and the denylist is keyed on the decoded HMAC: a
+  token cannot be decoded once per spelling.
+- **Disclosure of the payload**: in `AUTHENTICATED_ENCRYPTED` mode only.
 
 **Assumptions**
 
@@ -229,10 +236,10 @@ counter nonce — a materially different design.
 Token failures throw a `MessageAuthenticationError` (a `RuntimeException`); catch
 the base type to handle any failure, or a subtype for a specific category:
 
-- `TokenExpired` — past the validity window
-- `TokenMalformed` — HMAC mismatch or unparseable structure (tampered/corrupt)
-- `TokenAlreadyUsed` — the token is already blocked (replay/duplicate)
-- `TokenDepleted` — the retry budget is exhausted (recycle rejected)
+- `TokenExpired`: past the validity window
+- `TokenMalformed`: HMAC mismatch, non-canonical part encoding or unparseable structure (tampered/corrupt)
+- `TokenAlreadyUsed`: the token is already blocked (replay/duplicate)
+- `TokenDepleted`: the retry budget is exhausted (recycle rejected)
 
 Invalid arguments (e.g. a negative `attempts`) raise `IllegalArgumentException`
 and environment/internal failures raise `IllegalStateException` — both are

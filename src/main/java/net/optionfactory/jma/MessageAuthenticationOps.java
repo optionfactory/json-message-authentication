@@ -24,7 +24,8 @@ import net.optionfactory.jma.stores.ConsumedTokenStore;
 /// `window` packs the millisecond creation timestamp and the validity (ttl)
 /// fixed at issuance. Because the validity is embedded in the token and covered
 /// by the HMAC, it is committed at issuance and cannot be reinterpreted (or
-/// extended) at verification time.
+/// extended) at verification time. Every part must be in canonical encoding (no
+/// padding, zero trailing bits), so a byte sequence has exactly one spelling.
 ///
 /// Two modes: [ #authenticate ]/[ #verifyAndDecode ] provide **integrity only**
 /// (the payload is embedded in clear); [ #encryptThenAuthenticate ]/
@@ -174,25 +175,16 @@ public class MessageAuthenticationOps {
     public SingleUse<byte[]> authenticateThenDecrypt(String value, int attempts) {
         require(attempts >= 0, "attempts must be >= 0");
         TokenMalformed.enforce(value != null, "missing token");
-        final var split = value.split("\\.");
+        final var split = value.split("\\.", -1);
         TokenMalformed.enforce(split.length == 4, "invalid parts");
 
-        final byte[] iv;
-        final byte[] windowBytes;
-        final byte[] cipherText;
-        final byte[] receivedHmac;
-
-        try {
-            iv = b64dec.decode(split[0]);
-            windowBytes = b64dec.decode(split[1]);
-            cipherText = b64dec.decode(split[2]);
-            receivedHmac = b64dec.decode(split[3]);
-        } catch (IllegalArgumentException ex) {
-            throw new TokenMalformed("malformed token encoding");
-        }
+        final var iv = decodePart(split[0], "iv");
+        final var windowBytes = decodePart(split[1], "window");
+        final var cipherText = decodePart(split[2], "payload");
+        final var receivedHmac = decodePart(split[3], "hmac");
 
         TokenMalformed.enforce(iv.length == ivLength, "invalid iv");
-        final var window = decodeWindow(windowBytes, split[1]);
+        final var window = decodeWindow(windowBytes);
 
         final var mac = initHmacSha256();
         mac.update(ENCRYPTED_TAG);
@@ -216,7 +208,8 @@ public class MessageAuthenticationOps {
         if (attempts == 0) {
             return new SingleUse<>(clearText, SingleUse.Usage.NONE);
         }
-        final var messageId = split[3];
+        // the HMAC itself, not its spelling, is the token identity
+        final var messageId = b64enc.encodeToString(receivedHmac);
         TokenAlreadyUsed.enforce(this.consumedTokenStore.consume(messageId, expiresAt), "message already used");
         return new SingleUse<>(clearText, new SingleUse.Usage() {
             @Override
@@ -269,25 +262,16 @@ public class MessageAuthenticationOps {
     public SingleUse<byte[]> verifyAndDecode(String authenticated, int attempts) {
         require(attempts >= 0, "attempts must be >= 0");
         TokenMalformed.enforce(authenticated != null, "missing token");
-        final var split = authenticated.split("\\.");
+        final var split = authenticated.split("\\.", -1);
         TokenMalformed.enforce(split.length == 4, "invalid parts");
 
-        final byte[] salt;
-        final byte[] windowBytes;
-        final byte[] clearText;
-        final byte[] hmacValue;
-
-        try {
-            salt = b64dec.decode(split[0]);
-            windowBytes = b64dec.decode(split[1]);
-            clearText = b64dec.decode(split[2]);
-            hmacValue = b64dec.decode(split[3]);
-        } catch (IllegalArgumentException ex) {
-            throw new TokenMalformed("malformed token encoding");
-        }
+        final var salt = decodePart(split[0], "salt");
+        final var windowBytes = decodePart(split[1], "window");
+        final var clearText = decodePart(split[2], "payload");
+        final var hmacValue = decodePart(split[3], "hmac");
 
         TokenMalformed.enforce(salt.length == saltLength, "invalid salt");
-        final var window = decodeWindow(windowBytes, split[1]);
+        final var window = decodeWindow(windowBytes);
 
         final var mac = initHmacSha256();
         mac.update(AUTHENTICATED_TAG);
@@ -304,7 +288,8 @@ public class MessageAuthenticationOps {
         if (attempts == 0) {
             return new SingleUse<>(clearText, SingleUse.Usage.NONE);
         }
-        final var messageId = split[3];
+        // the HMAC itself, not its spelling, is the token identity
+        final var messageId = b64enc.encodeToString(hmacValue);
         TokenAlreadyUsed.enforce(this.consumedTokenStore.consume(messageId, expiresAt), "message already used");
         return new SingleUse<>(clearText, new SingleUse.Usage() {
             @Override
@@ -319,16 +304,29 @@ public class MessageAuthenticationOps {
         });
     }
 
-    /// Decodes the 16-byte window into a [Window], rejecting non-canonical
-    /// encodings (padding, non-zero trailing bits) so that a single byte
-    /// sequence maps to exactly one wire encoding.
-    private static Window decodeWindow(byte[] windowBytes, String encoded) {
+    /// Decodes one wire part, rejecting non-canonical encodings (padding,
+    /// non-zero trailing bits). The JDK decoder accepts both, so without this
+    /// check one byte sequence could be spelled as several strings, and a
+    /// single-use token decoded once per spelling by anything keyed on the
+    /// string it was received as.
+    private byte[] decodePart(String encoded, String part) {
+        final byte[] bytes;
+        try {
+            bytes = b64dec.decode(encoded);
+        } catch (IllegalArgumentException ex) {
+            throw new TokenMalformed("malformed token encoding");
+        }
+        TokenMalformed.enforce(b64enc.encodeToString(bytes).equals(encoded), String.format("invalid %s encoding", part));
+        return bytes;
+    }
+
+    /// Decodes the 16-byte window into a [Window].
+    private static Window decodeWindow(byte[] windowBytes) {
         TokenMalformed.enforce(windowBytes.length == 16, "invalid window");
         final var buf = ByteBuffer.wrap(windowBytes);
         final long createdAt = buf.getLong();
         final long ttlMillis = buf.getLong();
         TokenMalformed.enforce(ttlMillis > 0, "invalid ttl");
-        TokenMalformed.enforce(Base64.getUrlEncoder().withoutPadding().encodeToString(windowBytes).equals(encoded), "invalid window encoding");
         return new Window(createdAt, ttlMillis);
     }
 
