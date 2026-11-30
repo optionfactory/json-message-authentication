@@ -124,6 +124,13 @@ public class SingleUseJacksonTest {
     }
 
     @Test
+    public void replayedBeanFailsAsTokenAlreadyUsed() {
+        final var json = mapper.writeValueAsString(new TwoFields("a", "b"));
+        mapper.readValue(json, TWO);
+        Assertions.assertThrows(TokenAlreadyUsed.class, () -> mapper.readValue(json, TWO));
+    }
+
+    @Test
     public void nestedAnnotationsAggregateIntoOneHandle() {
         final var src = new Nested("o", new Inner("i"));
         final var json = mapper.writeValueAsString(src);

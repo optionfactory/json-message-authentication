@@ -106,7 +106,7 @@ public class MessageAuthenticationEncryptedTest {
         final var src = new RecordWithStrictAttempts("1", "11111");
         final var out = mapper.writeValueAsString(src);
         mapper.readValue(out, RecordWithStrictAttempts.class);
-        Assertions.assertThrows(Exception.class, () -> mapper.readValue(out, RecordWithStrictAttempts.class));
+        Assertions.assertThrows(TokenAlreadyUsed.class, () -> mapper.readValue(out, RecordWithStrictAttempts.class));
     }
 
     @Test
@@ -142,6 +142,6 @@ public class MessageAuthenticationEncryptedTest {
         final var expiredMapper = JsonMapper.builder().addModule(new MessageAuthenticationModule(maops)).build();
         final var out = expiredMapper.writeValueAsString(new RecordWithString("1", "11111"));
         now.addAndGet(7L * 3_600_000L);
-        Assertions.assertThrows(Exception.class, () -> expiredMapper.readValue(out, RecordWithString.class));
+        Assertions.assertThrows(TokenExpired.class, () -> expiredMapper.readValue(out, RecordWithString.class));
     }
 }

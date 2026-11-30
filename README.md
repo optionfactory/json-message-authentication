@@ -241,6 +241,13 @@ the base type to handle any failure, or a subtype for a specific category:
 - `TokenAlreadyUsed`: the token is already blocked (replay/duplicate)
 - `TokenDepleted`: the retry budget is exhausted (recycle rejected)
 
+`MessageAuthenticationError` extends Jackson's `DatabindException` (a
+`RuntimeException`): Jackson rethrows that type as is from a bean property
+deserializer instead of wrapping it, so these catches work whether the token is
+decoded through the ops or as a field of a bean (or of a `SingleUse<Bean>`). A
+framework that translates deserialization failures wraps it again: the token
+error is then the cause.
+
 Invalid arguments (e.g. a negative `attempts`) raise `IllegalArgumentException`
 and environment/internal failures raise `IllegalStateException` — both are
 deliberately outside the `MessageAuthenticationError` hierarchy, since they are
@@ -248,13 +255,14 @@ not token conditions.
 
 ```java
 try {
+    SingleUse<MyBean> su = mapper.readValue(json, new TypeReference<SingleUse<MyBean>>(){});
     handle(su.value());
 } catch (TokenExpired e) {
-    // 410 — tell the client to get a fresh token
+    // 410: tell the client to get a fresh token
 } catch (TokenAlreadyUsed | TokenDepleted e) {
-    // 409 — already consumed / out of retries
+    // 409: already consumed / out of retries
 } catch (MessageAuthenticationError e) {
-    // 400 — tampered or malformed
+    // 400: tampered or malformed
 }
 ```
 
