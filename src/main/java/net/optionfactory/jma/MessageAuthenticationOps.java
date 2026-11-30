@@ -145,6 +145,7 @@ public class MessageAuthenticationOps {
     public String encryptThenAuthenticate(byte[] clearText, Duration validity) {
         require(validity != null && !validity.isZero() && !validity.isNegative(), "invalid validity duration");
         final var validityMs = validity.toMillis();
+        require(validityMs > 0, "invalid validity duration");
         final var iv = randomBytes(ivLength);
         final var createdAt = clock.get();
 
@@ -233,6 +234,7 @@ public class MessageAuthenticationOps {
     public String authenticate(byte[] clearText, Duration validity) {
         require(validity != null && !validity.isZero() && !validity.isNegative(), "invalid validity duration");
         final var validityMs = validity.toMillis();
+        require(validityMs > 0, "invalid validity duration");
         final var createdAt = clock.get();
         final var salt = randomBytes(saltLength);
         final var mac = initHmacSha256();

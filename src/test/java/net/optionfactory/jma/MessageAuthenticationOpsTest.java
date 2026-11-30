@@ -310,6 +310,11 @@ public class MessageAuthenticationOpsTest {
     }
 
     @Test
+    public void subMillisecondValidityIsRejectedAsIllegalArgument() {
+        Assertions.assertThrows(IllegalArgumentException.class, () -> maops.authenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofNanos(1)));
+    }
+
+    @Test
     public void negativeAttemptsIsRejectedAsIllegalArgument() {
         final var token = maops.authenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(60));
         Assertions.assertThrows(IllegalArgumentException.class, () -> maops.verifyAndDecode(token, -1));
@@ -328,6 +333,11 @@ public class MessageAuthenticationOpsTest {
     @Test
     public void encryptedNegativeValidityIsRejectedAsIllegalArgument() {
         Assertions.assertThrows(IllegalArgumentException.class, () -> maops.encryptThenAuthenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(-1)));
+    }
+
+    @Test
+    public void encryptedSubMillisecondValidityIsRejectedAsIllegalArgument() {
+        Assertions.assertThrows(IllegalArgumentException.class, () -> maops.encryptThenAuthenticate("hello".getBytes(StandardCharsets.UTF_8), Duration.ofNanos(1)));
     }
 
     @Test
