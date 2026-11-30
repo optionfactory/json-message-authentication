@@ -69,7 +69,7 @@ public class SingleUseDeserializer extends ValueDeserializer<Object> {
         @Override
         public ValueDeserializer<?> findBeanDeserializer(JavaType type, DeserializationConfig config, tools.jackson.databind.BeanDescription.Supplier beanDesc) {
             if (type.getRawClass() == SingleUse.class) {
-                return new SingleUseDeserializer(type.containedTypeOrUnknown(0));
+                return new SingleUseDeserializer(type.containedTypeCount() > 0 ? type.containedTypeOrUnknown(0) : null);
             }
             return null;
         }

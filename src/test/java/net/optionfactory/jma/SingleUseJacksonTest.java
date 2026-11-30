@@ -131,6 +131,12 @@ public class SingleUseJacksonTest {
     }
 
     @Test
+    public void rawSingleUseIsRejectedAsIllegalArgument() {
+        final var json = mapper.writeValueAsString(new TwoFields("a", "b"));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> mapper.readValue(json, SingleUse.class));
+    }
+
+    @Test
     public void nestedAnnotationsAggregateIntoOneHandle() {
         final var src = new Nested("o", new Inner("i"));
         final var json = mapper.writeValueAsString(src);
